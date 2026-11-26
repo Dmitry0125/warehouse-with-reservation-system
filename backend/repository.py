@@ -1,0 +1,279 @@
+# все чистые SQL запросы к БД
+
+import asyncpg
+from datetime import datetime, timedelta
+from backend.config import settings
+
+class WarehouseRepository:
+    def __init__(self, conn: asyncpg.Connection):
+        self.conn = conn
+
+    # 1. ПОИСК (3 поля: name, sku, id) + ФИЛЬТРАЦИЯ (3 поля: category_id, zone_name, in_stock)
+    async def get_products_filtered(
+        self,
+        search: str = "",
+        category_id: int | None = None,
+        zone_name: str | None = None,
+        in_stock: bool | None = None
+    ) -> list[dict]:
+        query = """
+            SELECT 
+                p.id, 
+                p.sku, 
+                p.name, 
+                p.price, 
+                COALESCE(SUM(sb.quantity), 0)::int AS total_stock
+            FROM products p
+            LEFT JOIN stock_balances sb ON p.id = sb.product_id
+            LEFT JOIN cells c ON sb.cell_id = c.id
+            LEFT JOIN warehouse_zones wz ON c.zone_id = wz.id
+            WHERE (
+                $1 = '' 
+                OR p.name ILIKE $2 
+                OR p.sku ILIKE $2 
+                OR CAST(p.id AS TEXT) = $1
+            )
+            AND ($3::int IS NULL OR p.category_id = $3)
+            AND ($4::varchar IS NULL OR wz.zone_name = $4)
+            GROUP BY p.id
+            HAVING (
+                $5::boolean IS NULL 
+                OR ($5 = TRUE AND COALESCE(SUM(sb.quantity), 0) > 0)
+                OR ($5 = FALSE AND COALESCE(SUM(sb.quantity), 0) = 0)
+            )
+            ORDER BY p.id;
+        """
+        search_pattern = f"%{search}%"
+        rows = await self.conn.fetch(
+            query, search, search_pattern, category_id, zone_name, in_stock
+        )
+        return [dict(row) for row in rows]
+
+    # --- 3 ОТЧЕТА ---
+
+    # Отчет 1: Дефицит товаров (остаток меньше 10 штук)
+    async def get_deficit_report(self, threshold: int = 10) -> list[dict]:
+        query = """
+            SELECT 
+                p.id, 
+                p.sku, 
+                p.name, 
+                COALESCE(SUM(sb.quantity), 0)::int AS total_stock
+            FROM products p
+            LEFT JOIN stock_balances sb ON p.id = sb.product_id
+            GROUP BY p.id, p.sku, p.name
+            HAVING COALESCE(SUM(sb.quantity), 0) < $1
+            ORDER BY total_stock ASC;
+        """
+        rows = await self.conn.fetch(query, threshold)
+        return [dict(row) for row in rows]
+
+    # Отчет 2: Активные резервы (кто и что забронировал прямо сейчас)
+    async def get_active_reservations_report(self) -> list[dict]:
+        query = """
+            SELECT 
+                r.order_id, 
+                u.username, 
+                p.name AS product_name, 
+                SUM(r.reserved_quantity)::int AS total_reserved, 
+                r.expires_at
+            FROM stock_reservations r
+            JOIN products p ON r.product_id = p.id
+            JOIN orders o ON r.order_id = o.id
+            JOIN users u ON o.user_id = u.id
+            WHERE r.status = 'active'
+            GROUP BY r.order_id, u.username, p.name, r.expires_at
+            ORDER BY r.expires_at ASC;
+        """
+        rows = await self.conn.fetch(query)
+        return [dict(row) for row in rows]
+
+    # Отчет 3: Загруженность ячеек по зонам склада
+    async def get_zone_load_report(self) -> list[dict]:
+        query = """
+            SELECT 
+                wz.zone_name,
+                COUNT(DISTINCT c.id)::int AS total_cells,
+                COUNT(DISTINCT sb.cell_id)::int AS occupied_cells,
+                (COUNT(DISTINCT c.id) - COUNT(DISTINCT sb.cell_id))::int AS free_cells
+            FROM warehouse_zones wz
+            JOIN cells c ON wz.id = c.zone_id
+            LEFT JOIN stock_balances sb ON c.id = sb.cell_id AND sb.quantity > 0
+            GROUP BY wz.zone_name
+            ORDER BY wz.zone_name;
+        """
+        rows = await self.conn.fetch(query)
+        return [dict(row) for row in rows]
+
+    # --- 3 ГРАФИКА ---
+
+    # График 1: Доля категорий на складе (для Pie Chart)
+    async def get_chart_categories(self) -> list[dict]:
+        query = """
+            SELECT 
+                c.name AS label, 
+                COALESCE(SUM(sb.quantity), 0)::int AS value
+            FROM categories c
+            LEFT JOIN products p ON c.id = p.category_id
+            LEFT JOIN stock_balances sb ON p.id = sb.product_id
+            GROUP BY c.name
+            ORDER BY value DESC;
+        """
+        rows = await self.conn.fetch(query)
+        return [dict(row) for row in rows]
+
+    # График 2: Топ-5 самых востребованных товаров (для Bar Chart)
+    async def get_chart_top_products(self) -> list[dict]:
+        query = """
+            SELECT 
+                p.name AS label, 
+                COALESCE(SUM(oi.quantity), 0)::int AS value
+            FROM products p
+            JOIN order_items oi ON p.id = oi.product_id
+            GROUP BY p.name
+            ORDER BY value DESC
+            LIMIT 5;
+        """
+        rows = await self.conn.fetch(query)
+        return [dict(row) for row in rows]
+
+    # График 3: Статистика заказов по статусам (для Doughnut / Line Chart)
+    async def get_chart_order_statuses(self) -> list[dict]:
+        query = """
+            SELECT 
+                status AS label, 
+                COUNT(id)::int AS value
+            FROM orders
+            GROUP BY status;
+        """
+        rows = await self.conn.fetch(query)
+        return [dict(row) for row in rows]
+
+    # Сложная транзакция: создание заказа и резервирование по ячейкам
+    async def create_order_with_reservation(self, user_id: int, items: list[dict]) -> int:
+        # Открываем транзакцию! Если где-то упадет ошибка, всё откатится само.
+        async with self.conn.transaction():
+            # 1. Создаем заказ
+            order_id = await self.conn.fetchval(
+                "INSERT INTO orders (user_id, status) VALUES ($1, 'pending_payment') RETURNING id",
+                user_id
+            )
+
+            expires_at = datetime.now() + timedelta(seconds=settings.RESERVATION_SECONDS)
+
+            for item in items:
+                prod_id = item["product_id"]
+                needed_qty = item["quantity"]
+
+                # 2. Записываем в содержимое заказа
+                await self.conn.execute(
+                    "INSERT INTO order_items (order_id, product_id, quantity) VALUES ($1, $2, $3)",
+                    order_id, prod_id, needed_qty
+                )
+
+                # 3. Блокируем строки с остатками товара на стеллажах (защита от Race Condition)
+                cells = await self.conn.fetch(
+                    """
+                    SELECT cell_id, quantity 
+                    FROM stock_balances 
+                    WHERE product_id = $1 AND quantity > 0 
+                    ORDER BY quantity ASC 
+                    FOR UPDATE
+                    """,
+                    prod_id
+                )
+
+                # 4. Собираем товар с нескольких ячеек, если нужно
+                for cell in cells:
+                    if needed_qty <= 0:
+                        break
+                    
+                    cell_id = cell["cell_id"]
+                    available = cell["quantity"]
+                    take = min(needed_qty, available)
+
+                    # Списываем с полки
+                    await self.conn.execute(
+                        "UPDATE stock_balances SET quantity = quantity - $1 WHERE product_id = $2 AND cell_id = $3",
+                        take, prod_id, cell_id
+                    )
+
+                    # Записываем в журнал резервов
+                    await self.conn.execute(
+                        """
+                        INSERT INTO stock_reservations 
+                        (order_id, product_id, cell_id, reserved_quantity, expires_at, status)
+                        VALUES ($1, $2, $3, $4, NOW() + make_interval(secs => $5), 'active')
+                        """,
+                        order_id, prod_id, cell_id, take, settings.RESERVATION_SECONDS
+                    )
+                    needed_qty -= take
+
+                # Если обошли все полки, а товара всё равно не хватило — отменяем всю транзакцию
+                if needed_qty > 0:
+                    raise ValueError(f"Недостаточно товара с ID {prod_id} на складе")
+
+            return order_id
+
+# --- НОВОЕ: Метод для имитации оплаты заказа ---
+    async def pay_order(self, order_id: int) -> bool:
+        async with self.conn.transaction():
+            # Проверяем, что заказ существует и еще ждет оплаты (блокируем строку заказа)
+            status = await self.conn.fetchval(
+                "SELECT status FROM orders WHERE id = $1 FOR UPDATE",
+                order_id
+            )
+            if status != 'pending_payment':
+                return False
+
+            # Меняем статус заказа и фиксируем продажу резервов
+            await self.conn.execute("UPDATE orders SET status = 'paid' WHERE id = $1", order_id)
+            await self.conn.execute(
+                "UPDATE stock_reservations SET status = 'released' WHERE order_id = $1 AND status = 'active'",
+                order_id
+            )
+            return True
+
+    # --- НОВОЕ: Метод для фонового воркера (возврат просроченных резервов) ---
+    async def release_expired_reservations(self) -> int:
+        async with self.conn.transaction():
+            # Находим все активные резервы, время которых истекло, и блокируем их
+            expired_rows = await self.conn.fetch(
+                """
+                SELECT id, order_id, product_id, cell_id, reserved_quantity
+                FROM stock_reservations
+                WHERE status = 'active' AND expires_at <= NOW()
+                FOR UPDATE SKIP LOCKED
+                """
+            )
+
+            if not expired_rows:
+                return 0
+
+            expired_order_ids = set()
+
+            for row in expired_rows:
+                # 1. Возвращаем товар обратно в ту же ячейку склада
+                await self.conn.execute(
+                    """
+                    UPDATE stock_balances 
+                    SET quantity = quantity + $1 
+                    WHERE product_id = $2 AND cell_id = $3
+                    """,
+                    row["reserved_quantity"], row["product_id"], row["cell_id"]
+                )
+                # 2. Помечаем резерв как освобожденный
+                await self.conn.execute(
+                    "UPDATE stock_reservations SET status = 'freed' WHERE id = $1",
+                    row["id"]
+                )
+                expired_order_ids.add(row["order_id"])
+
+            # 3. Переводим связанные заказы в статус 'expired'
+            for order_id in expired_order_ids:
+                await self.conn.execute(
+                    "UPDATE orders SET status = 'expired' WHERE id = $1 AND status = 'pending_payment'",
+                    order_id
+                )
+
+            return len(expired_order_ids)

@@ -1,0 +1,19 @@
+services:
+  db:
+    image: postgres:16-alpine # Легковесный официальный образ PostgreSQL
+    container_name: warehouse_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASS}
+      POSTGRES_DB: ${DB_NAME}
+    ports:
+      - "${DB_PORT}:5432" # Пробрасываем порт на ваш ноутбук, чтобы FastAPI мог подключиться
+    volumes:
+      # Эта строка сохраняет данные БД между перезапусками контейнера
+      - postgres_data:/var/lib/postgresql/data
+      # А эта строка автоматически выполнит ваши SQL-скрипты при первом запуске!
+      - ./sql:/docker-entrypoint-initdb.d
+
+volumes:
+  postgres_data:

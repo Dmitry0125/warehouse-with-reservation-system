@@ -1,0 +1,45 @@
+# Pydantic-схемы (валидация входящих/исходящих JSON)
+
+from pydantic import BaseModel, Field
+from datetime import datetime
+
+class ProductOut(BaseModel):
+    id: int
+    sku: str
+    name: str
+    price: float
+    total_stock: int
+
+class OrderItemIn(BaseModel):
+    product_id: int
+    quantity: int = Field(gt=0, description="Количество должно быть больше 0")
+
+class OrderCreateIn(BaseModel):
+    user_id: int
+    items: list[OrderItemIn]
+
+# --- Схемы для 3-х Отчетов ---
+class DeficitReportOut(BaseModel):
+    id: int
+    sku: str
+    name: str
+    total_stock: int
+
+class ActiveReservationReportOut(BaseModel):
+    order_id: int
+    username: str
+    product_name: str
+    total_reserved: int
+    expires_at: datetime
+
+class ZoneLoadReportOut(BaseModel):
+    zone_name: str
+    total_cells: int
+    occupied_cells: int
+    free_cells: int
+
+# --- Схема для 3-х Графиков (универсальная пара Ключ - Значение) ---
+class ChartDataOut(BaseModel):
+    label: str
+    value: int
+
