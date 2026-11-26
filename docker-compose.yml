@@ -1,6 +1,6 @@
 services:
   db:
-    image: postgres:16-alpine # Легковесный официальный образ PostgreSQL
+    image: postgres:16-alpine
     container_name: warehouse_postgres
     restart: unless-stopped
     environment:
@@ -8,12 +8,35 @@ services:
       POSTGRES_PASSWORD: ${DB_PASS}
       POSTGRES_DB: ${DB_NAME}
     ports:
-      - "${DB_PORT}:5432" # Пробрасываем порт на ваш ноутбук, чтобы FastAPI мог подключиться
+      - "${DB_PORT}:5432"
     volumes:
-      # Эта строка сохраняет данные БД между перезапусками контейнера
       - postgres_data:/var/lib/postgresql/data
-      # А эта строка автоматически выполнит ваши SQL-скрипты при первом запуске!
       - ./sql:/docker-entrypoint-initdb.d
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build: .
+    container_name: warehouse_backend
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      # Переопределяем хост внутри сети Docker, чтобы бэкенд нашел контейнер db
+      DB_HOST: db
+      DB_PORT: 5432
+    ports:
+      - "8000:8000"
+    volumes:
+      # Пробрасываем код внутрь контейнера для удобной разработки (Hot-Reload)
+      - ./backend:/app/backend
+    command: uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload
+    depends_on:
+      db:
+        condition: service_healthy
 
 volumes:
   postgres_data:
