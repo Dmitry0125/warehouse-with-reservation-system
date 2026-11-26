@@ -18,6 +18,18 @@ class OrderCreateIn(BaseModel):
     user_id: int
     items: list[OrderItemIn]
 
+class OrderReserveOut(BaseModel):
+    status: str
+    order_id: int
+
+class OrderPayOut(BaseModel):
+    status: str
+    order_id: int
+
+class RootHealthOut(BaseModel):
+    message: str
+    docs_url: str
+
 # --- Схемы для 3-х Отчетов ---
 class DeficitReportOut(BaseModel):
     id: int
@@ -42,4 +54,3 @@ class ZoneLoadReportOut(BaseModel):
 class ChartDataOut(BaseModel):
     label: str
     value: int
-

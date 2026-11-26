@@ -9,12 +9,15 @@ import uvicorn
 from backend.database import db, connect_db, disconnect_db, get_connection
 from backend.repository import WarehouseRepository
 from backend.schemas import (
-    ProductOut, 
-    OrderCreateIn, 
-    DeficitReportOut, 
-    ActiveReservationReportOut, 
-    ZoneLoadReportOut, 
-    ChartDataOut
+    RootHealthOut,
+    ProductOut,
+    OrderCreateIn,
+    OrderReserveOut,
+    OrderPayOut,
+    DeficitReportOut,
+    ActiveReservationReportOut,
+    ZoneLoadReportOut,
+    ChartDataOut,
 )
 
 
@@ -46,59 +49,77 @@ async def lifespan(app: FastAPI):
     worker_task.cancel()
     await disconnect_db()
 
-app = FastAPI(title="Warehouse WMS API", lifespan=lifespan)
+app = FastAPI(
+    title="Warehouse WMS & Reservation API",
+    description="Система управления складом (адресное хранение) с асинхронным резервированием товаров",
+    version="1.0.0",
+    lifespan=lifespan,
+)
+
+# --- СИСТЕМНЫЕ РУЧКИ ---
+
+@app.get("/", summary="Главная ручка (проверка работы API)", tags=["Системные"])
+async def root() -> RootHealthOut:
+    return RootHealthOut(
+        message="Warehouse WMS API успешно работает",
+        docs_url="/docs",
+    )
+
+# --- СКЛАД И ТОВАРЫ ---
 
 # Обновленный эндпоинт с поиском (3 поля) и фильтрацией (3 поля)
-@app.get("/api/products", response_model=list[ProductOut])
+@app.get("/api/products", summary="Поиск и фильтрация товаров на складе", tags=["Склад и Товары"])
 async def get_products(
     search: str = "",
     category_id: int | None = None,
     zone_name: str | None = None,
     in_stock: bool | None = None,
     conn: asyncpg.Connection = Depends(get_connection)
-):
+) -> list[ProductOut]:
     repo = WarehouseRepository(conn)
     return await repo.get_products_filtered(search, category_id, zone_name, in_stock)
 
 # --- ЭНДПОИНТЫ ДЛЯ 3-Х ОТЧЕТОВ ---
 
-@app.get("/api/reports/deficit", response_model=list[DeficitReportOut])
-async def report_deficit(threshold: int = 10, conn: asyncpg.Connection = Depends(get_connection)):
+@app.get("/api/reports/deficit", summary="Отчет 1: Дефицит товаров на складе", tags=["Отчеты"])
+async def report_deficit(threshold: int = 10, conn: asyncpg.Connection = Depends(get_connection)) -> list[DeficitReportOut]:
     repo = WarehouseRepository(conn)
     return await repo.get_deficit_report(threshold)
 
-@app.get("/api/reports/reservations", response_model=list[ActiveReservationReportOut])
-async def report_reservations(conn: asyncpg.Connection = Depends(get_connection)):
+@app.get("/api/reports/reservations", summary="Отчет 2: Активные резервы прямо сейчас", tags=["Отчеты"])
+async def report_reservations(conn: asyncpg.Connection = Depends(get_connection)) -> list[ActiveReservationReportOut]:
     repo = WarehouseRepository(conn)
     return await repo.get_active_reservations_report()
 
-@app.get("/api/reports/zones", response_model=list[ZoneLoadReportOut])
-async def report_zones(conn: asyncpg.Connection = Depends(get_connection)):
+@app.get("/api/reports/zones", summary="Отчет 3: Загруженность ячеек по зонам склада", tags=["Отчеты"])
+async def report_zones(conn: asyncpg.Connection = Depends(get_connection)) -> list[ZoneLoadReportOut]:
     repo = WarehouseRepository(conn)
     return await repo.get_zone_load_report()
 
 # --- ЭНДПОИНТЫ ДЛЯ 3-Х ГРАФИКОВ ---
 
-@app.get("/api/charts/categories", response_model=list[ChartDataOut])
-async def chart_categories(conn: asyncpg.Connection = Depends(get_connection)):
+@app.get("/api/charts/categories", summary="График 1: Доля категорий на складе", tags=["Графики"])
+async def chart_categories(conn: asyncpg.Connection = Depends(get_connection)) -> list[ChartDataOut]:
     repo = WarehouseRepository(conn)
     return await repo.get_chart_categories()
 
-@app.get("/api/charts/top-products", response_model=list[ChartDataOut])
-async def chart_top_products(conn: asyncpg.Connection = Depends(get_connection)):
+@app.get("/api/charts/top-products", summary="График 2: Топ-5 самых востребованных товаров", tags=["Графики"])
+async def chart_top_products(conn: asyncpg.Connection = Depends(get_connection)) -> list[ChartDataOut]:
     repo = WarehouseRepository(conn)
     return await repo.get_chart_top_products()
 
-@app.get("/api/charts/order-statuses", response_model=list[ChartDataOut])
-async def chart_order_statuses(conn: asyncpg.Connection = Depends(get_connection)):
+@app.get("/api/charts/order-statuses", summary="График 3: Статистика заказов по статусам", tags=["Графики"])
+async def chart_order_statuses(conn: asyncpg.Connection = Depends(get_connection)) -> list[ChartDataOut]:
     repo = WarehouseRepository(conn)
     return await repo.get_chart_order_statuses()
 
-@app.post("/api/orders")
+# --- ЗАКАЗЫ И РЕЗЕРВЫ ---
+
+@app.post("/api/orders", summary="Создать заказ и зарезервировать товары", tags=["Заказы и Резервы"])
 async def create_order(
     order_data: OrderCreateIn, 
     conn: asyncpg.Connection = Depends(get_connection)
-):
+) -> OrderReserveOut:
     repo = WarehouseRepository(conn)
     try:
         items_dict = [item.model_dump() for item in order_data.items]
@@ -107,12 +128,12 @@ async def create_order(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
-# --- НОВОЕ: Эндпоинт для оплаты заказа ---
-@app.post("/api/orders/{order_id}/pay")
+# --- Эндпоинт для оплаты заказа ---
+@app.post("/api/orders/{order_id}/pay", summary="Оплатить заказ и подтвердить списание", tags=["Заказы и Резервы"])
 async def pay_for_order(
     order_id: int, 
     conn: asyncpg.Connection = Depends(get_connection)
-):
+) -> OrderPayOut:
     repo = WarehouseRepository(conn)
     success = await repo.pay_order(order_id)
     if not success:
