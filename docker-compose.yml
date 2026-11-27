@@ -25,18 +25,29 @@ services:
     env_file:
       - .env
     environment:
-      # Переопределяем хост внутри сети Docker, чтобы бэкенд нашел контейнер db
       DB_HOST: db
       DB_PORT: 5432
     ports:
       - "8000:8000"
     volumes:
-      # Пробрасываем код внутрь контейнера для удобной разработки (Hot-Reload)
       - ./backend:/app/backend
     command: uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload
     depends_on:
       db:
         condition: service_healthy
+
+  frontend:
+    build: ./frontend
+    container_name: warehouse_frontend
+    restart: unless-stopped
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./frontend:/app
+      # Защищаем node_modules внутри контейнера от перезаписи локальной папкой
+      - /app/node_modules
+    depends_on:
+      - backend
 
 volumes:
   postgres_data:

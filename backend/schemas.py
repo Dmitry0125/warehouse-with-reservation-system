@@ -30,6 +30,11 @@ class RootHealthOut(BaseModel):
     message: str
     docs_url: str
 
+class UserOut(BaseModel):
+    id: int
+    username: str
+    email: str
+
 # --- Схемы для 3-х Отчетов ---
 class DeficitReportOut(BaseModel):
     id: int
@@ -49,6 +54,14 @@ class ZoneLoadReportOut(BaseModel):
     total_cells: int
     occupied_cells: int
     free_cells: int
+
+class OrderHistoryOut(BaseModel):
+    id: int
+    username: str
+    status: str
+    created_at: datetime
+    items_count: int
+
 
 # --- Схема для 3-х Графиков (универсальная пара Ключ - Значение) ---
 class ChartDataOut(BaseModel):

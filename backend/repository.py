@@ -105,6 +105,31 @@ class WarehouseRepository:
         rows = await self.conn.fetch(query)
         return [dict(row) for row in rows]
 
+    # Отчет 4: Журнал всех заказов
+    async def get_orders_history(self) -> list[dict]:
+        query = """
+            SELECT 
+                o.id, 
+                u.username, 
+                o.status, 
+                o.created_at,
+                COALESCE(SUM(oi.quantity), 0)::int AS items_count
+            FROM orders o
+            JOIN users u ON o.user_id = u.id
+            LEFT JOIN order_items oi ON o.id = oi.order_id
+            GROUP BY o.id, u.username, o.status, o.created_at
+            ORDER BY o.id DESC
+            LIMIT 20;
+        """
+        rows = await self.conn.fetch(query)
+        return [dict(row) for row in rows]
+
+    async def get_users(self) -> list[dict]:
+        rows = await self.conn.fetch("SELECT id, username, email FROM users ORDER BY id;")
+        return [dict(row) for row in rows]
+
+
+
     # --- 3 ГРАФИКА ---
 
     # График 1: Доля категорий на складе (для Pie Chart)
@@ -233,6 +258,45 @@ class WarehouseRepository:
                 order_id
             )
             return True
+
+    async def cancel_order(self, order_id: int) -> bool:
+        async with self.conn.transaction():
+            status = await self.conn.fetchval(
+                "SELECT status FROM orders WHERE id = $1 FOR UPDATE",
+                order_id
+            )
+            if status != 'pending_payment':
+                return False
+
+            # Находим все активные резервы этого заказа
+            reservations = await self.conn.fetch(
+                """
+                SELECT id, product_id, cell_id, reserved_quantity
+                FROM stock_reservations
+                WHERE order_id = $1 AND status = 'active'
+                FOR UPDATE
+                """,
+                order_id
+            )
+
+            # Возвращаем каждый товар обратно в его ячейку
+            for row in reservations:
+                await self.conn.execute(
+                    """
+                    UPDATE stock_balances 
+                    SET quantity = quantity + $1 
+                    WHERE product_id = $2 AND cell_id = $3
+                    """,
+                    row["reserved_quantity"], row["product_id"], row["cell_id"]
+                )
+                await self.conn.execute(
+                    "UPDATE stock_reservations SET status = 'freed' WHERE id = $1",
+                    row["id"]
+                )
+
+            await self.conn.execute("UPDATE orders SET status = 'cancelled' WHERE id = $1", order_id)
+            return True
+
 
     # --- НОВОЕ: Метод для фонового воркера (возврат просроченных резервов) ---
     async def release_expired_reservations(self) -> int:

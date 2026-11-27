@@ -1,4 +1,35 @@
-.venv
-__pycache__
-*.db
+# Секреты и переменные окружения (НИКОГДА не загружаем в Git)
 .env
+.env.*
+!.env.example
+
+# Python и виртуальные окружения
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+
+# Кэш тестов
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Frontend (Node.js / React / Vite)
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+npm-debug.log*
+
+# Docker тома (если вдруг монтировались локально)
+postgres_data/
+
+# Настройки редакторов кода и ОС
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# My notes
+Notes 27.11.txt

@@ -3,6 +3,7 @@
 import asyncio
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Depends, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 import asyncpg
 import uvicorn
 
@@ -18,6 +19,8 @@ from backend.schemas import (
     ActiveReservationReportOut,
     ZoneLoadReportOut,
     ChartDataOut,
+    OrderHistoryOut,
+    UserOut
 )
 
 
@@ -56,6 +59,14 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
 # --- СИСТЕМНЫЕ РУЧКИ ---
 
 @app.get("/", summary="Главная ручка (проверка работы API)", tags=["Системные"])
@@ -64,6 +75,14 @@ async def root() -> RootHealthOut:
         message="Warehouse WMS API успешно работает",
         docs_url="/docs",
     )
+
+@app.get("/api/users", summary="Список покупателей из БД", tags=["Системные"])
+async def get_users(
+    conn: asyncpg.Connection = Depends(get_connection),
+) -> list[UserOut]:
+    repo = WarehouseRepository(conn)
+    return await repo.get_users()
+
 
 # --- СКЛАД И ТОВАРЫ ---
 
@@ -95,6 +114,14 @@ async def report_reservations(conn: asyncpg.Connection = Depends(get_connection)
 async def report_zones(conn: asyncpg.Connection = Depends(get_connection)) -> list[ZoneLoadReportOut]:
     repo = WarehouseRepository(conn)
     return await repo.get_zone_load_report()
+
+@app.get("/api/orders/history", summary="Журнал последних 20 заказов", tags=["Заказы и Резервы"])
+async def orders_history(
+    conn: asyncpg.Connection = Depends(get_connection),
+) -> list[OrderHistoryOut]:
+    repo = WarehouseRepository(conn)
+    return await repo.get_orders_history()
+
 
 # --- ЭНДПОИНТЫ ДЛЯ 3-Х ГРАФИКОВ ---
 
@@ -142,6 +169,21 @@ async def pay_for_order(
             detail="Заказ не найден, уже оплачен или время резерва истекло"
         )
     return {"status": "paid", "order_id": order_id}
+
+@app.post("/api/orders/{order_id}/cancel", summary="Отменить заказ вручную и вернуть товар", tags=["Заказы и Резервы"])
+async def cancel_existing_order(
+    order_id: int,
+    conn: asyncpg.Connection = Depends(get_connection),
+) -> OrderPayOut:
+    repo = WarehouseRepository(conn)
+    success = await repo.cancel_order(order_id)
+    if not success:
+        raise HTTPException(
+            status_code=400,
+            detail="Заказ не найден, уже оплачен или время резерва истекло",
+        )
+    return OrderPayOut(status="cancelled", order_id=order_id)
+
 
 if __name__ == "__main__":
     uvicorn.run("backend.main:app", reload=True)
