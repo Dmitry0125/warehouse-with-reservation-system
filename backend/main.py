@@ -20,7 +20,8 @@ from backend.schemas import (
     ZoneLoadReportOut,
     ChartDataOut,
     OrderHistoryOut,
-    UserOut
+    UserOut,
+    TopProductChartOut
 )
 from fastapi.responses import StreamingResponse
 from backend.schemas import PaginatedProductsOut
@@ -134,10 +135,13 @@ async def chart_categories(conn: asyncpg.Connection = Depends(get_connection)) -
     repo = WarehouseRepository(conn)
     return await repo.get_chart_categories()
 
-@app.get("/api/charts/top-products", summary="График 2: Топ-5 самых востребованных товаров", tags=["Графики"])
-async def chart_top_products(conn: asyncpg.Connection = Depends(get_connection)) -> list[ChartDataOut]:
+@app.get("/api/charts/top-products", summary="График 2: Топ-5 товаров за период (day/month/year)", tags=["Графики"])
+async def chart_top_products(
+    period: str = "month",
+    conn: asyncpg.Connection = Depends(get_connection),
+) -> list[TopProductChartOut]:
     repo = WarehouseRepository(conn)
-    return await repo.get_chart_top_products()
+    return await repo.get_chart_top_products(period)
 
 @app.get("/api/charts/order-statuses", summary="График 3: Статистика заказов по статусам", tags=["Графики"])
 async def chart_order_statuses(conn: asyncpg.Connection = Depends(get_connection)) -> list[ChartDataOut]:

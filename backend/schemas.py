@@ -79,3 +79,8 @@ class OrderHistoryOut(BaseModel):
 class ChartDataOut(BaseModel):
     label: str
     value: int
+
+class TopProductChartOut(BaseModel):
+    label: str
+    value: int
+    revenue: float

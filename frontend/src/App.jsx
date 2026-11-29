@@ -11,6 +11,20 @@ const API_URL = 'http://localhost:8000/api';
 const COLORS = ['#2563eb', '#16a34a', '#eab308', '#dc2626', '#8b5cf6', '#06b6d4'];
 const RESERVATION_DURATION = 10;
 
+const CustomTopProductsTooltip = ({ active, payload }) => {
+  if (active && payload && payload.length) {
+    const data = payload[0].payload;
+    return (
+      <div style={{ background: '#fff', padding: '10px 14px', border: '1px solid #e2e8f0', borderRadius: 8, boxShadow: '0 4px 12px rgba(0,0,0,0.1)' }}>
+        <p style={{ fontWeight: 600, marginBottom: 4 }}>{data.label}</p>
+        <p style={{ fontSize: 13, color: '#2563eb' }}>Продано / в заказах: <strong>{data.value} шт.</strong></p>
+        <p style={{ fontSize: 13, color: '#16a34a', marginTop: 2 }}>Итоговая выручка: <strong>{data.revenue.toLocaleString('ru-RU')} ₽</strong></p>
+      </div>
+    );
+  }
+  return null;
+};
+
 export default function App() {
   const [activeTab, setActiveTab] = useState('warehouse');
 
@@ -47,6 +61,7 @@ export default function App() {
   const [ordersHistory, setOrdersHistory] = useState([]);
   const [chartCategories, setChartCategories] = useState([]);
   const [chartTopProducts, setChartTopProducts] = useState([]);
+  const [chartPeriod, setChartPeriod] = useState('month'); // day, month, year
   const [chartStatuses, setChartStatuses] = useState([]);
 
   // Загружаем список пользователей при старте
@@ -92,7 +107,7 @@ export default function App() {
   const fetchCharts = async () => {
     const [catRes, topRes, statRes] = await Promise.all([
       fetch(`${API_URL}/charts/categories`),
-      fetch(`${API_URL}/charts/top-products`),
+      fetch(`${API_URL}/charts/top-products?period=${chartPeriod}`),
       fetch(`${API_URL}/charts/order-statuses`)
     ]);
     if (catRes.ok) setChartCategories(await catRes.json());
@@ -100,18 +115,24 @@ export default function App() {
     if (statRes.ok) setChartStatuses(await statRes.json());
   };
 
+
   useEffect(() => {
     if (activeTab === 'warehouse') fetchProducts();
     if (activeTab === 'reports') fetchReports();
     if (activeTab === 'charts') fetchCharts();
-  }, [activeTab, search, categoryId, zoneName, inStock, threshold, page]);
+  }, [activeTab, search, categoryId, zoneName, inStock, threshold, page, chartPeriod]);
 
+  // Мгновенная синхронизация остатков только при возврате на вкладку
   useEffect(() => {
-    const interval = setInterval(() => {
-      if (activeTab === 'warehouse') fetchProducts();
-      if (activeTab === 'reports') fetchReports();
-    }, 2000);
-    return () => clearInterval(interval);
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        if (activeTab === 'warehouse') fetchProducts();
+        if (activeTab === 'reports') fetchReports();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
   }, [activeTab, search, categoryId, zoneName, inStock, threshold, page]);
 
   useEffect(() => {
@@ -647,13 +668,24 @@ export default function App() {
           </div>
 
           <div className="card">
-            <h3>График 2: Топ-5 востребованных товаров</h3>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <h3>График 2: Топ-5 товаров</h3>
+              <select
+                value={chartPeriod}
+                onChange={(e) => setChartPeriod(e.target.value)}
+                style={{ padding: '4px 8px', fontSize: 13 }}
+              >
+                <option value="day">За день</option>
+                <option value="month">За месяц</option>
+                <option value="year">За год</option>
+              </select>
+            </div>
             <div className="chart-box">
               <ResponsiveContainer>
                 <BarChart data={chartTopProducts} layout="vertical" margin={{ left: 20 }}>
                   <XAxis type="number" />
                   <YAxis dataKey="label" type="category" width={120} tick={{ fontSize: 12 }} />
-                  <Tooltip />
+                  <Tooltip content={<CustomTopProductsTooltip />} />
                   <Bar dataKey="value" fill="#2563eb" radius={[0, 4, 4, 0]} />
                 </BarChart>
               </ResponsiveContainer>

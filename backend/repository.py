@@ -191,15 +191,25 @@ class WarehouseRepository:
         rows = await self.conn.fetch(query)
         return [dict(row) for row in rows]
 
-    # График 2: Топ-5 самых востребованных товаров (для Bar Chart)
-    async def get_chart_top_products(self) -> list[dict]:
-        query = """
+    # График 2: Топ-5 востребованных товаров за период (день, месяц, год) + выручка
+    async def get_chart_top_products(self, period: str = "month") -> list[dict]:
+        intervals = {
+            "day": "1 day",
+            "month": "1 month",
+            "year": "1 year",
+        }
+        sql_interval = intervals.get(period, "1 month")
+
+        query = f"""
             SELECT 
                 p.name AS label, 
-                COALESCE(SUM(oi.quantity), 0)::int AS value
+                COALESCE(SUM(oi.quantity), 0)::int AS value,
+                COALESCE(SUM(oi.quantity * p.price), 0)::float AS revenue
             FROM products p
             JOIN order_items oi ON p.id = oi.product_id
-            GROUP BY p.name
+            JOIN orders o ON oi.order_id = o.id
+            WHERE o.created_at >= NOW() - INTERVAL '{sql_interval}'
+            GROUP BY p.id, p.name
             ORDER BY value DESC
             LIMIT 5;
         """

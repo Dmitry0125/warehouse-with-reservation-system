@@ -22,7 +22,7 @@ INSERT INTO categories (name) VALUES
 ('Кондитерские изделия'),
 ('Замороженные полуфабрикаты');
 
--- 3. Справочник товаров (20 записей с локальными путями к картинкам, описанием и БЖУ)
+-- 3. Справочник товаров (20 записей с описанием, БЖУ и локальными фото)
 INSERT INTO products (category_id, sku, name, price, description, image_url, proteins, fats, carbs) VALUES
 (1, 'SKU-1001', 'Coca-Cola 1.5л', 125.00, 'Сильногазированный безалкогольный освежающий напиток. Подавать охлажденным.', '/images/cola.jpg', 0.0, 0.0, 10.6),
 (1, 'SKU-1002', 'Сок Добрый Яблоко 1л', 140.00, '100% осветленный яблочный сок без добавления сахара и консервантов. Подходит для детского питания.', '/images/apple_juice.jpg', 0.4, 0.0, 11.5),
@@ -58,73 +58,90 @@ INSERT INTO cells (zone_id, cell_code) VALUES
 (2, 'Б-02-1'), (2, 'Б-02-2'), (2, 'Б-02-3'), (2, 'Б-02-4'),
 (3, 'В-03-1'), (3, 'В-03-2'), (3, 'В-03-3'), (3, 'В-03-4'),
 (4, 'Г-04-1'), (4, 'Г-04-2'), (4, 'Г-04-3');
--- Примечание: ячейки А-01-5, Б-02-4, В-03-4 и Г-04-3 специально оставим пустыми для отчета!
 
--- 6. Фактические остатки на складе (18 записей)
+-- 6. Фактические остатки на складе (21 запись)
 INSERT INTO stock_balances (product_id, cell_id, quantity) VALUES
-(1, 1, 15), (1, 2, 20), -- Coca-Cola лежит в двух ячейках (всего 35 шт)
-(2, 2, 25),              -- Сок Добрый
-(3, 3, 60),              -- Вода Святой Источник
-(4, 3, 4),               -- Энергетик (ДЕФИЦИТ < 10)
-(5, 6, 30),              -- Чипсы Lays
-(6, 6, 45),              -- Сухарики
-(7, 7, 3),               -- Pringles (ДЕФИЦИТ < 10)
-(8, 10, 18),             -- Молоко
-(9, 11, 7),              -- Сыр (ДЕФИЦИТ < 10)
-(10, 11, 22),            -- Йогурт
-(11, 12, 14),            -- Творог
-(12, 4, 40),             -- Макароны
-(13, 4, 28),             -- Гречка
-(14, 1, 5),              -- Масло (ДЕФИЦИТ < 10)
-(15, 8, 50),             -- Шоколад
-(16, 8, 35),             -- Печенье
-(17, 7, 2),              -- Raffaello (ДЕФИЦИТ < 10)
-(18, 14, 12),            -- Пельмени
-(19, 15, 25),            -- Мороженое
-(20, 15, 6);             -- Пицца (ДЕФИЦИТ < 10)
+(1, 1, 15), (1, 2, 20), -- Coca-Cola в двух ячейках (всего 35 шт)
+(2, 2, 25),
+(3, 3, 60),
+(4, 3, 4),               -- Дефицит < 10
+(5, 6, 30),
+(6, 6, 45),
+(7, 7, 3),               -- Дефицит < 10
+(8, 10, 18),
+(9, 11, 7),              -- Дефицит < 10
+(10, 11, 22),
+(11, 12, 14),
+(12, 4, 40),
+(13, 4, 28),
+(14, 1, 5),              -- Дефицит < 10
+(15, 8, 50),
+(16, 8, 35),
+(17, 7, 2),              -- Дефицит < 10
+(18, 14, 12),
+(19, 15, 25),
+(20, 15, 6);             -- Дефицит < 10
 
--- 7. Заказы (12 записей с разными статусами для графиков)
+-- 7. Заказы (15 записей, распределенных по дням, месяцам и году для наглядности графика)
 INSERT INTO orders (user_id, status, created_at) VALUES
+-- Заказы за сегодня (попадут во все периоды: День, Месяц, Год)
 (1, 'paid', NOW() - INTERVAL '5 hours'),
 (2, 'paid', NOW() - INTERVAL '4 hours'),
 (3, 'paid', NOW() - INTERVAL '3 hours'),
 (4, 'expired', NOW() - INTERVAL '2 hours'),
-(5, 'paid', NOW() - INTERVAL '2 hours'),
-(6, 'cancelled', NOW() - INTERVAL '1 hour'),
-(7, 'paid', NOW() - INTERVAL '50 minutes'),
-(8, 'expired', NOW() - INTERVAL '40 minutes'),
-(9, 'paid', NOW() - INTERVAL '30 minutes'),
-(10, 'paid', NOW() - INTERVAL '20 minutes'),
-(1, 'paid', NOW() - INTERVAL '10 minutes'),
-(2, 'pending_payment', NOW()); -- Один свежий заказ в ожидании оплаты!
+(5, 'paid', NOW() - INTERVAL '1 hour'),
+(6, 'cancelled', NOW() - INTERVAL '45 minutes'),
+(7, 'paid', NOW() - INTERVAL '30 minutes'),
+(8, 'expired', NOW() - INTERVAL '15 minutes'),
+(2, 'pending_payment', NOW()), -- Свежий активный заказ
 
--- 8. Содержимое заказов (18 записей)
+-- Заказы за прошлый месяц (попадут в Месяц и Год, но НЕ в День)
+(9, 'paid', NOW() - INTERVAL '10 days'),
+(10, 'paid', NOW() - INTERVAL '15 days'),
+(1, 'paid', NOW() - INTERVAL '22 days'),
+
+-- Заказы за прошлый квартал (попадут ТОЛЬКО в Год)
+(3, 'paid', NOW() - INTERVAL '3 months'),
+(4, 'paid', NOW() - INTERVAL '5 months'),
+(5, 'paid', NOW() - INTERVAL '8 months');
+
+-- 8. Содержимое заказов (22 записи)
 INSERT INTO order_items (order_id, product_id, quantity) VALUES
-(1, 1, 3), (1, 5, 2),
-(2, 8, 2), (2, 15, 5),
-(3, 1, 4), (3, 18, 1),
+-- Сегодняшние заказы (лидируют Coca-Cola и Чипсы Lays)
+(1, 1, 4), (1, 5, 2),
+(2, 8, 3), (2, 15, 5),
+(3, 1, 5), (3, 18, 1),
 (4, 7, 2),
 (5, 12, 3), (5, 13, 2),
 (6, 17, 1),
-(7, 5, 4), (7, 1, 2),
+(7, 5, 4), (7, 1, 3),
 (8, 4, 3),
-(9, 19, 4),
-(10, 15, 3), (10, 2, 2),
-(11, 1, 5),
-(12, 8, 2); -- Товар из свежего 12-го заказа
+(9, 8, 2),
 
--- 9. Журнал резервов (12 записей: история + 1 активный резерв прямо сейчас)
+-- Заказы 10-22 дня назад (в месячном срезе вперед вырываются Шоколад и Печенье)
+(10, 15, 12), (10, 16, 10),
+(11, 2, 9), (11, 15, 8),
+(12, 16, 11), (12, 3, 14),
+
+-- Заказы 3-8 месяцев назад (в годовом срезе лидером становится Вода и Макароны)
+(13, 3, 40), (13, 12, 25),
+(14, 3, 35), (14, 13, 20),
+(15, 18, 18), (15, 12, 15);
+
+-- 9. Журнал резервов (15 записей)
 INSERT INTO stock_reservations (order_id, product_id, cell_id, reserved_quantity, expires_at, status) VALUES
-(1, 1, 1, 3, NOW() - INTERVAL '4 hours 45 minutes', 'released'),
+(1, 1, 1, 4, NOW() - INTERVAL '4 hours 45 minutes', 'released'),
 (1, 5, 6, 2, NOW() - INTERVAL '4 hours 45 minutes', 'released'),
-(2, 8, 10, 2, NOW() - INTERVAL '3 hours 45 minutes', 'released'),
-(3, 1, 2, 4, NOW() - INTERVAL '2 hours 45 minutes', 'released'),
+(2, 8, 10, 3, NOW() - INTERVAL '3 hours 45 minutes', 'released'),
+(3, 1, 2, 5, NOW() - INTERVAL '2 hours 45 minutes', 'released'),
 (4, 7, 7, 2, NOW() - INTERVAL '1 hour 45 minutes', 'freed'),
-(5, 12, 4, 3, NOW() - INTERVAL '1 hour 45 minutes', 'released'),
-(6, 17, 7, 1, NOW() - INTERVAL '45 minutes', 'freed'),
-(7, 5, 6, 4, NOW() - INTERVAL '35 minutes', 'released'),
-(8, 4, 3, 3, NOW() - INTERVAL '25 minutes', 'freed'),
-(9, 19, 15, 4, NOW() - INTERVAL '15 minutes', 'released'),
-(11, 1, 1, 5, NOW() - INTERVAL '5 minutes', 'released'),
--- Активный резерв для 12-го заказа (сгорит через заданное время, можно сразу увидеть в отчете!)
-(12, 8, 10, 2, NOW() + INTERVAL '10 seconds', 'active');
+(5, 12, 4, 3, NOW() - INTERVAL '45 minutes', 'released'),
+(6, 17, 7, 1, NOW() - INTERVAL '30 minutes', 'freed'),
+(7, 5, 6, 4, NOW() - INTERVAL '15 minutes', 'released'),
+(8, 4, 3, 3, NOW() - INTERVAL '5 minutes', 'freed'),
+(9, 8, 10, 2, NOW() + INTERVAL '10 seconds', 'active'),
+(10, 15, 8, 12, NOW() - INTERVAL '10 days', 'released'),
+(11, 2, 2, 9, NOW() - INTERVAL '15 days', 'released'),
+(12, 16, 8, 11, NOW() - INTERVAL '22 days', 'released'),
+(13, 3, 3, 40, NOW() - INTERVAL '3 months', 'released'),
+(14, 3, 3, 35, NOW() - INTERVAL '5 months', 'released');
