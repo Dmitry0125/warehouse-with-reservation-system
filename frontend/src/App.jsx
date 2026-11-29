@@ -1,10 +1,11 @@
 import { useState, useEffect } from 'react';
-import { Package, FileText, BarChart3, ShoppingCart, CheckCircle, AlertTriangle, RefreshCw, Clock, User, Trash2 } from 'lucide-react';
+import { Package, FileText, BarChart3, ShoppingCart, CheckCircle, AlertTriangle, RefreshCw, Clock, User, Trash2, X } from 'lucide-react';
 import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer,
   PieChart, Pie, Cell, Legend
 } from 'recharts';
 import './App.css';
+
 
 const API_URL = 'http://localhost:8000/api';
 const COLORS = ['#2563eb', '#16a34a', '#eab308', '#dc2626', '#8b5cf6', '#06b6d4'];
@@ -26,6 +27,8 @@ export default function App() {
 
   // Корзина покупателя: массив объектов { product_id, name, price, quantity, maxStock }
   const [cart, setCart] = useState([]);
+  const [hoveredProduct, setHoveredProduct] = useState(null);
+  const [selectedProduct, setSelectedProduct] = useState(null);
 
   // Активный резерв и таймер
   const [lastOrder, setLastOrder] = useState(null);
@@ -388,7 +391,43 @@ export default function App() {
                   <tr key={p.id}>
                     <td>#{p.id}</td>
                     <td><code>{p.sku}</code></td>
-                    <td><strong>{p.name}</strong></td>
+                    <td>
+                      <div
+                        className="product-cell-wrapper"
+                        onMouseEnter={() => setHoveredProduct(p)}
+                        onMouseLeave={() => setHoveredProduct(null)}
+                      >
+                        <strong
+                          className="clickable-title"
+                          onClick={() => {
+                            setHoveredProduct(null);
+                            setSelectedProduct(p);
+                          }}
+                        >
+                          {p.name}
+                        </strong>
+
+                        {/* Компактное превью при наведении */}
+                        {hoveredProduct?.id === p.id && (
+                          <div className="hover-preview">
+                            <img
+                              src={p.image_url || '/images/no-photo.png'}
+                              alt={p.name}
+                              onError={(e) => { e.target.src = '/images/no-photo.png'; }}
+                            />
+                            <div style={{ fontSize: 12 }}>
+                              <div style={{ fontWeight: 600, marginBottom: 4 }}>БЖУ на 100 г:</div>
+                              <div style={{ color: '#475569' }}>
+                                Б: {p.proteins ?? 0}г | Ж: {p.fats ?? 0}г | У: {p.carbs ?? 0}г
+                              </div>
+                              <div style={{ color: '#2563eb', fontSize: 11, marginTop: 4 }}>
+                                Нажмите для подробностей →
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </td>
                     <td>{p.price} ₽</td>
                     <td>
                       <span className={`badge ${p.total_stock >= 10 ? 'badge-green' : p.total_stock > 0 ? 'badge-yellow' : 'badge-red'}`}>
@@ -565,6 +604,78 @@ export default function App() {
                   <Bar dataKey="value" fill="#16a34a" radius={[4, 4, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* МОДАЛЬНОЕ ОКНО КАРТОЧКИ ТОВАРА */}
+      {selectedProduct && (
+        <div className="modal-overlay" onClick={() => setSelectedProduct(null)}>
+          <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+            <button className="modal-close" onClick={() => setSelectedProduct(null)}>
+              <X size={18} />
+            </button>
+
+            <img
+              src={selectedProduct.image_url || '/images/no-photo.png'}
+              alt={selectedProduct.name}
+              className="product-img"
+              onError={(e) => {
+                e.currentTarget.onerror = null; // Защита от бесконечного цикла, если no-photo.png тоже не найден
+                e.currentTarget.src = '/images/no-photo.png';
+              }}
+            />
+
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
+              <div>
+                <span style={{ fontSize: 12, color: '#64748b' }}>Артикул: {selectedProduct.sku}</span>
+                <h2 style={{ fontSize: 20, marginTop: 2 }}>{selectedProduct.name}</h2>
+              </div>
+              <span style={{ fontSize: 20, fontWeight: 700, color: '#2563eb', whiteSpace: 'nowrap' }}>
+                {selectedProduct.price} ₽
+              </span>
+            </div>
+
+            <p style={{ marginTop: 12, fontSize: 14, lineHeight: 1.5, color: '#475569' }}>
+              {selectedProduct.description || 'Описание товара пока не добавлено.'}
+            </p>
+
+            {/* Сетка БЖУ на 100г */}
+            <div style={{ marginTop: 16 }}>
+              <span style={{ fontSize: 12, fontWeight: 600, color: '#64748b', textTransform: 'uppercase' }}>
+                Пищевая ценность (на 100 г):
+              </span>
+              <div className="bju-grid">
+                <div className="bju-box">
+                  <span>Белки</span>
+                  <strong>{selectedProduct.proteins ?? 0} г</strong>
+                </div>
+                <div className="bju-box">
+                  <span>Жиры</span>
+                  <strong>{selectedProduct.fats ?? 0} г</strong>
+                </div>
+                <div className="bju-box">
+                  <span>Углеводы</span>
+                  <strong>{selectedProduct.carbs ?? 0} г</strong>
+                </div>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 20, paddingTop: 16, borderTop: '1px solid #e2e8f0' }}>
+              <span className={`badge ${selectedProduct.total_stock >= 10 ? 'badge-green' : selectedProduct.total_stock > 0 ? 'badge-yellow' : 'badge-red'}`}>
+                В наличии: {selectedProduct.total_stock} шт.
+              </span>
+
+              <button
+                className="btn btn-primary"
+                disabled={selectedProduct.total_stock === 0}
+                onClick={() => {
+                  addToCart(selectedProduct);
+                  setSelectedProduct(null);
+                }}
+              >
+                + Добавить в корзину
+              </button>
             </div>
           </div>
         </div>

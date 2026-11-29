@@ -21,7 +21,12 @@ class WarehouseRepository:
                 p.id, 
                 p.sku, 
                 p.name, 
-                p.price, 
+                p.price,
+                p.description,
+                p.image_url,
+                p.proteins,
+                p.fats,
+                p.carbs,
                 COALESCE(SUM(sb.quantity), 0)::int AS total_stock
             FROM products p
             LEFT JOIN stock_balances sb ON p.id = sb.product_id

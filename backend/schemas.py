@@ -9,6 +9,11 @@ class ProductOut(BaseModel):
     name: str
     price: float
     total_stock: int
+    description: str | None = None
+    image_url: str | None = None
+    proteins: float = 0.0
+    fats: float = 0.0
+    carbs: float = 0.0
 
 class OrderItemIn(BaseModel):
     product_id: int

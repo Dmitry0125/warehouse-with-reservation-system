@@ -21,7 +21,12 @@ CREATE TABLE products (
     category_id INT REFERENCES categories(id) ON DELETE SET NULL,
     sku VARCHAR(50) UNIQUE NOT NULL, -- Штрихкод/Артикул
     name VARCHAR(255) NOT NULL,
-    price NUMERIC(10, 2) NOT NULL CHECK (price >= 0)
+    price NUMERIC(10, 2) NOT NULL CHECK (price >= 0),
+    description TEXT,
+    image_url TEXT,
+    proteins NUMERIC(5, 1) DEFAULT 0,
+    fats NUMERIC(5, 1) DEFAULT 0,
+    carbs NUMERIC(5, 1) DEFAULT 0
 );
 
 -- 4. Зоны склада (Адресное хранение)
