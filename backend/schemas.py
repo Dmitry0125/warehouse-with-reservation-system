@@ -40,6 +40,13 @@ class UserOut(BaseModel):
     username: str
     email: str
 
+class PaginatedProductsOut(BaseModel):
+    items: list[ProductOut]
+    total: int
+    page: int
+    limit: int
+    pages: int
+
 # --- Схемы для 3-х Отчетов ---
 class DeficitReportOut(BaseModel):
     id: int

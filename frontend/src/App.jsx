@@ -20,6 +20,9 @@ export default function App() {
 
   // Склад и фильтры
   const [products, setProducts] = useState([]);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [paidOrderId, setPaidOrderId] = useState(null);
   const [search, setSearch] = useState('');
   const [categoryId, setCategoryId] = useState('');
   const [zoneName, setZoneName] = useState('');
@@ -62,9 +65,15 @@ export default function App() {
     if (categoryId) params.append('category_id', categoryId);
     if (zoneName) params.append('zone_name', zoneName);
     if (inStock !== '') params.append('in_stock', inStock);
+    params.append('page', page);
+    params.append('limit', 10);
 
     const res = await fetch(`${API_URL}/products?${params.toString()}`);
-    if (res.ok) setProducts(await res.json());
+    if (res.ok) {
+      const data = await res.json();
+      setProducts(data.items);
+      setTotalPages(data.pages);
+    }
   };
 
   const fetchReports = async () => {
@@ -95,7 +104,7 @@ export default function App() {
     if (activeTab === 'warehouse') fetchProducts();
     if (activeTab === 'reports') fetchReports();
     if (activeTab === 'charts') fetchCharts();
-  }, [activeTab, search, categoryId, zoneName, inStock, threshold]);
+  }, [activeTab, search, categoryId, zoneName, inStock, threshold, page]);
 
   useEffect(() => {
     const interval = setInterval(() => {
@@ -103,7 +112,7 @@ export default function App() {
       if (activeTab === 'reports') fetchReports();
     }, 2000);
     return () => clearInterval(interval);
-  }, [activeTab, search, categoryId, zoneName, inStock, threshold]);
+  }, [activeTab, search, categoryId, zoneName, inStock, threshold, page]);
 
   useEffect(() => {
     if (!lastOrder || timeLeft <= 0) return;
@@ -179,11 +188,12 @@ export default function App() {
     const data = await res.json();
     if (res.ok) {
       const currentUser = users.find((u) => u.id === Number(selectedUserId))?.username || `ID ${selectedUserId}`;
+      setPaidOrderId(null); // <-- Сбрасываем старый чек при оформлении нового заказа
       setLastOrder({ id: data.order_id });
       setTimeLeft(RESERVATION_DURATION);
       setBannerState('active');
       setNotification(`Создан заказ #${data.order_id} (${currentUser}) на ${cart.length} поз. Товары зарезервированы!`);
-      setCart([]); // Очищаем корзину после успешной брони
+      setCart([]);
       fetchProducts();
     } else {
       alert(data.detail || 'Ошибка при резервировании заказа');
@@ -196,7 +206,8 @@ export default function App() {
     const data = await res.json();
     if (res.ok) {
       setBannerState('paid');
-      setNotification(`Заказ #${lastOrder.id} успешно оплачен! Все товары списаны со склада.`);
+      setNotification(`Заказ #${lastOrder.id} успешно оплачен! Товар окончательно списан со склада.`);
+      setPaidOrderId(lastOrder.id); // <-- Запоминаем ID оплаченного заказа для чека
       setLastOrder(null);
       setTimeLeft(0);
       fetchProducts();
@@ -299,6 +310,17 @@ export default function App() {
                   </button>
                 </div>
               )}
+              {bannerState === 'paid' && paidOrderId && (
+                <a
+                  href={`${API_URL}/orders/${paidOrderId}/receipt`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn btn-primary"
+                  style={{ textDecoration: 'none' }}
+                >
+                  📄 Скачать PDF-чек (#{paidOrderId})
+                </a>
+              )}
             </div>
           )}
 
@@ -350,9 +372,9 @@ export default function App() {
                 type="text"
                 placeholder="Поиск по названию, SKU или ID..."
                 value={search}
-                onChange={(e) => setSearch(e.target.value)}
+                onChange={(e) => { setSearch(e.target.value); setPage(1); }}
               />
-              <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
+              <select value={categoryId} onChange={(e) => { setCategoryId(e.target.value); setPage(1); }}>
                 <option value="">Все категории</option>
                 <option value="1">Напитки и соки</option>
                 <option value="2">Снеки и чипсы</option>
@@ -361,14 +383,14 @@ export default function App() {
                 <option value="5">Кондитерские изделия</option>
                 <option value="6">Заморозка</option>
               </select>
-              <select value={zoneName} onChange={(e) => setZoneName(e.target.value)}>
+              <select value={zoneName} onChange={(e) => { setZoneName(e.target.value); setPage(1); }}>
                 <option value="">Все зоны склада</option>
                 <option value="А">Зона А (Теплый склад)</option>
                 <option value="Б">Зона Б (Мелкоштучный)</option>
                 <option value="В">Зона В (Холодильник)</option>
                 <option value="Г">Зона Г (Морозильник)</option>
               </select>
-              <select value={inStock} onChange={(e) => setInStock(e.target.value)}>
+              <select value={inStock} onChange={(e) => { setInStock(e.target.value); setPage(1); }}>
                 <option value="">Любой остаток</option>
                 <option value="true">Только в наличии (&gt; 0)</option>
                 <option value="false">Нет на складе (0)</option>
@@ -447,6 +469,30 @@ export default function App() {
                 ))}
               </tbody>
             </table>
+            {/* Панель пагинации */}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 16, paddingTop: 12, borderTop: '1px solid #e2e8f0' }}>
+              <span style={{ fontSize: 13, color: '#64748b' }}>
+                Страница <strong>{page}</strong> из <strong>{totalPages}</strong> (по 10 товаров)
+              </span>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  className="btn"
+                  style={{ border: '1px solid #cbd5e1', background: '#fff' }}
+                  disabled={page <= 1}
+                  onClick={() => setPage((p) => p - 1)}
+                >
+                  ← Назад
+                </button>
+                <button
+                  className="btn"
+                  style={{ border: '1px solid #cbd5e1', background: '#fff' }}
+                  disabled={page >= totalPages}
+                  onClick={() => setPage((p) => p + 1)}
+                >
+                  Вперёд →
+                </button>
+              </div>
+            </div>
           </div>
         </>
       )}
@@ -537,7 +583,14 @@ export default function App() {
             <h3>Журнал последних заказов (Лог операций)</h3>
             <table style={{ marginTop: 14 }}>
               <thead>
-                <tr><th>№ Заказа</th><th>Покупатель</th><th>Кол-во товаров</th><th>Время создания (UTC)</th><th>Статус</th></tr>
+                <tr>
+                  <th>№ Заказа</th>
+                  <th>Покупатель</th>
+                  <th>Кол-во товаров</th>
+                  <th>Время создания (UTC)</th>
+                  <th>Статус</th>
+                  <th>Чек</th>
+                </tr>
               </thead>
               <tbody>
                 {ordersHistory.map((ord) => (
@@ -550,6 +603,20 @@ export default function App() {
                       <span className={`badge ${ord.status === 'paid' ? 'badge-green' : ord.status === 'pending_payment' ? 'badge-yellow' : 'badge-red'}`}>
                         {ord.status}
                       </span>
+                    </td>
+                    <td>
+                      {ord.status === 'paid' ? (
+                        <a
+                          href={`${API_URL}/orders/${ord.id}/receipt`}
+                          target="_blank"
+                          rel="noreferrer"
+                          style={{ color: '#2563eb', fontWeight: 500, textDecoration: 'none' }}
+                        >
+                          📄 Чек
+                        </a>
+                      ) : (
+                        <span style={{ color: '#94a3b8', fontSize: 13 }}>—</span>
+                      )}
                     </td>
                   </tr>
                 ))}

@@ -22,6 +22,9 @@ from backend.schemas import (
     OrderHistoryOut,
     UserOut
 )
+from fastapi.responses import StreamingResponse
+from backend.schemas import PaginatedProductsOut
+from backend.pdf_generator import build_receipt_pdf
 
 
 # Фоновая задача-планировщик
@@ -86,17 +89,18 @@ async def get_users(
 
 # --- СКЛАД И ТОВАРЫ ---
 
-# Обновленный эндпоинт с поиском (3 поля) и фильтрацией (3 поля)
-@app.get("/api/products", summary="Поиск и фильтрация товаров на складе", tags=["Склад и Товары"])
+@app.get("/api/products", summary="Поиск, фильтрация и пагинация товаров", tags=["Склад и Товары"])
 async def get_products(
     search: str = "",
     category_id: int | None = None,
     zone_name: str | None = None,
     in_stock: bool | None = None,
-    conn: asyncpg.Connection = Depends(get_connection)
-) -> list[ProductOut]:
+    page: int = 1,
+    limit: int = 10,
+    conn: asyncpg.Connection = Depends(get_connection),
+) -> PaginatedProductsOut:
     repo = WarehouseRepository(conn)
-    return await repo.get_products_filtered(search, category_id, zone_name, in_stock)
+    return await repo.get_products_filtered(search, category_id, zone_name, in_stock, page, limit)
 
 # --- ЭНДПОИНТЫ ДЛЯ 3-Х ОТЧЕТОВ ---
 
@@ -184,6 +188,23 @@ async def cancel_existing_order(
         )
     return OrderPayOut(status="cancelled", order_id=order_id)
 
+# Эндпоинт генерации PDF-чека
+@app.get("/api/orders/{order_id}/receipt", summary="Скачать PDF-чек по заказу", tags=["Заказы и Резервы"])
+async def download_receipt(
+    order_id: int,
+    conn: asyncpg.Connection = Depends(get_connection),
+):
+    repo = WarehouseRepository(conn)
+    data = await repo.get_order_receipt_data(order_id)
+    if not data:
+        raise HTTPException(status_code=404, detail="Заказ не найден")
+
+    pdf_buffer = build_receipt_pdf(data)
+    return StreamingResponse(
+        pdf_buffer,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f"attachment; filename=receipt_order_{order_id}.pdf"}
+    )
 
 if __name__ == "__main__":
     uvicorn.run("backend.main:app", reload=True)

@@ -2,41 +2,38 @@
 
 import asyncpg
 from datetime import datetime, timedelta
+import math
 from backend.config import settings
 
 class WarehouseRepository:
     def __init__(self, conn: asyncpg.Connection):
         self.conn = conn
 
-    # 1. ПОИСК (3 поля: name, sku, id) + ФИЛЬТРАЦИЯ (3 поля: category_id, zone_name, in_stock)
+    # 1. ПОИСК + ФИЛЬТРАЦИЯ + ПАГИНАЦИЯ (LIMIT / OFFSET)
     async def get_products_filtered(
         self,
         search: str = "",
         category_id: int | None = None,
         zone_name: str | None = None,
-        in_stock: bool | None = None
-    ) -> list[dict]:
-        query = """
+        in_stock: bool | None = None,
+        page: int = 1,
+        limit: int = 10
+    ) -> dict:
+        offset = (page - 1) * limit
+        search_pattern = f"%{search}%"
+
+        # Базовый запрос с фильтрами
+        base_query = """
             SELECT 
-                p.id, 
-                p.sku, 
-                p.name, 
-                p.price,
-                p.description,
-                p.image_url,
-                p.proteins,
-                p.fats,
-                p.carbs,
+                p.id, p.sku, p.name, p.price, p.description, p.image_url,
+                p.proteins, p.fats, p.carbs,
                 COALESCE(SUM(sb.quantity), 0)::int AS total_stock
             FROM products p
             LEFT JOIN stock_balances sb ON p.id = sb.product_id
             LEFT JOIN cells c ON sb.cell_id = c.id
             LEFT JOIN warehouse_zones wz ON c.zone_id = wz.id
             WHERE (
-                $1 = '' 
-                OR p.name ILIKE $2 
-                OR p.sku ILIKE $2 
-                OR CAST(p.id AS TEXT) = $1
+                $1 = '' OR p.name ILIKE $2 OR p.sku ILIKE $2 OR CAST(p.id AS TEXT) = $1
             )
             AND ($3::int IS NULL OR p.category_id = $3)
             AND ($4::varchar IS NULL OR wz.zone_name = $4)
@@ -46,13 +43,55 @@ class WarehouseRepository:
                 OR ($5 = TRUE AND COALESCE(SUM(sb.quantity), 0) > 0)
                 OR ($5 = FALSE AND COALESCE(SUM(sb.quantity), 0) = 0)
             )
-            ORDER BY p.id;
         """
-        search_pattern = f"%{search}%"
-        rows = await self.conn.fetch(
-            query, search, search_pattern, category_id, zone_name, in_stock
+
+        # 1. Считаем общее количество найденных товаров (для расчета числа страниц)
+        count_query = f"SELECT COUNT(*) FROM ({base_query}) AS sub;"
+        total = await self.conn.fetchval(
+            count_query, search, search_pattern, category_id, zone_name, in_stock
         )
-        return [dict(row) for row in rows]
+
+        # 2. Забираем конкретную страницу с помощью LIMIT и OFFSET
+        data_query = f"{base_query} ORDER BY p.id LIMIT $6 OFFSET $7;"
+        rows = await self.conn.fetch(
+            data_query, search, search_pattern, category_id, zone_name, in_stock, limit, offset
+        )
+
+        return {
+            "items": [dict(row) for row in rows],
+            "total": total,
+            "page": page,
+            "limit": limit,
+            "pages": math.ceil(total / limit) if total > 0 else 1
+        }
+
+    # --- Получение данных для PDF-чека ---
+    async def get_order_receipt_data(self, order_id: int) -> dict | None:
+        order = await self.conn.fetchrow(
+            """
+            SELECT o.id, o.status, o.created_at, u.username, u.email
+            FROM orders o
+            JOIN users u ON o.user_id = u.id
+            WHERE o.id = $1
+            """,
+            order_id
+        )
+        if not order:
+            return None
+
+        items = await self.conn.fetch(
+            """
+            SELECT p.name, p.price, p.image_url, oi.quantity, (p.price * oi.quantity) AS subtotal
+            FROM order_items oi
+            JOIN products p ON oi.product_id = p.id
+            WHERE oi.order_id = $1
+            """,
+            order_id
+        )
+        return {
+            "order": dict(order),
+            "items": [dict(row) for row in items]
+        }
 
     # --- 3 ОТЧЕТА ---
 
