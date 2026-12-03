@@ -105,43 +105,48 @@ INSERT INTO orders (user_id, status, created_at) VALUES
 (4, 'paid', NOW() - INTERVAL '5 months'),
 (5, 'paid', NOW() - INTERVAL '8 months');
 
--- 8. Содержимое заказов (22 записи)
-INSERT INTO order_items (order_id, product_id, quantity) VALUES
--- Сегодняшние заказы (лидируют Coca-Cola и Чипсы Lays)
-(1, 1, 4), (1, 5, 2),
-(2, 8, 3), (2, 15, 5),
-(3, 1, 5), (3, 18, 1),
-(4, 7, 2),
-(5, 12, 3), (5, 13, 2),
-(6, 17, 1),
-(7, 5, 4), (7, 1, 3),
-(8, 4, 3),
-(9, 8, 2),
+-- 8. Содержимое заказов (26 позиций).
+INSERT INTO order_items (order_id, product_id, quantity, unit_price)
+SELECT v.order_id, v.product_id, v.quantity, p.price
+FROM (
+    VALUES
+    -- Сегодняшние заказы (лидируют Coca-Cola и Чипсы Lays)
+    (1, 1, 4), (1, 5, 2),
+    (2, 8, 3), (2, 15, 5),
+    (3, 1, 5), (3, 18, 1),
+    (4, 7, 2),
+    (5, 12, 3), (5, 13, 2),
+    (6, 17, 1),
+    (7, 5, 4), (7, 1, 3),
+    (8, 4, 3),
+    (9, 8, 2),
 
--- Заказы 10-22 дня назад (в месячном срезе вперед вырываются Шоколад и Печенье)
-(10, 15, 12), (10, 16, 10),
-(11, 2, 9), (11, 15, 8),
-(12, 16, 11), (12, 3, 14),
+    -- Заказы 10-22 дня назад (в месячном срезе вперед вырываются Шоколад и Печенье)
+    (10, 15, 12), (10, 16, 10),
+    (11, 2, 9), (11, 15, 8),
+    (12, 16, 11), (12, 3, 14),
 
--- Заказы 3-8 месяцев назад (в годовом срезе лидером становится Вода и Макароны)
-(13, 3, 40), (13, 12, 25),
-(14, 3, 35), (14, 13, 20),
-(15, 18, 18), (15, 12, 15);
+    -- Заказы 3-8 месяцев назад (в годовом срезе лидером становится Вода и Макароны)
+    (13, 3, 40), (13, 12, 25),
+    (14, 3, 35), (14, 13, 20),
+    (15, 18, 18), (15, 12, 15)
+) AS v(order_id, product_id, quantity)
+JOIN products p ON p.id = v.product_id;
 
 -- 9. Журнал резервов (15 записей)
 INSERT INTO stock_reservations (order_id, product_id, cell_id, reserved_quantity, expires_at, status) VALUES
-(1, 1, 1, 4, NOW() - INTERVAL '4 hours 45 minutes', 'released'),
-(1, 5, 6, 2, NOW() - INTERVAL '4 hours 45 minutes', 'released'),
-(2, 8, 10, 3, NOW() - INTERVAL '3 hours 45 minutes', 'released'),
-(3, 1, 2, 5, NOW() - INTERVAL '2 hours 45 minutes', 'released'),
+(1, 1, 1, 4, NOW() - INTERVAL '4 hours 45 minutes', 'committed'),
+(1, 5, 6, 2, NOW() - INTERVAL '4 hours 45 minutes', 'committed'),
+(2, 8, 10, 3, NOW() - INTERVAL '3 hours 45 minutes', 'committed'),
+(3, 1, 2, 5, NOW() - INTERVAL '2 hours 45 minutes', 'committed'),
 (4, 7, 7, 2, NOW() - INTERVAL '1 hour 45 minutes', 'freed'),
-(5, 12, 4, 3, NOW() - INTERVAL '45 minutes', 'released'),
+(5, 12, 4, 3, NOW() - INTERVAL '45 minutes', 'committed'),
 (6, 17, 7, 1, NOW() - INTERVAL '30 minutes', 'freed'),
-(7, 5, 6, 4, NOW() - INTERVAL '15 minutes', 'released'),
+(7, 5, 6, 4, NOW() - INTERVAL '15 minutes', 'committed'),
 (8, 4, 3, 3, NOW() - INTERVAL '5 minutes', 'freed'),
 (9, 8, 10, 2, NOW() + INTERVAL '10 seconds', 'active'),
-(10, 15, 8, 12, NOW() - INTERVAL '10 days', 'released'),
-(11, 2, 2, 9, NOW() - INTERVAL '15 days', 'released'),
-(12, 16, 8, 11, NOW() - INTERVAL '22 days', 'released'),
-(13, 3, 3, 40, NOW() - INTERVAL '3 months', 'released'),
-(14, 3, 3, 35, NOW() - INTERVAL '5 months', 'released');
+(10, 15, 8, 12, NOW() - INTERVAL '10 days', 'committed'),
+(11, 2, 2, 9, NOW() - INTERVAL '15 days', 'committed'),
+(12, 16, 8, 11, NOW() - INTERVAL '22 days', 'committed'),
+(13, 3, 3, 40, NOW() - INTERVAL '3 months', 'committed'),
+(14, 3, 3, 35, NOW() - INTERVAL '5 months', 'committed');

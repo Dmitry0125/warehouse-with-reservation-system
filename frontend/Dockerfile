@@ -4,7 +4,7 @@ WORKDIR /app
 
 # Сначала копируем только файлы зависимостей для кэширования слоев Docker
 COPY package*.json ./
-RUN npm install
+RUN npm ci
 
 # Копируем остальной код фронтенда
 COPY . .

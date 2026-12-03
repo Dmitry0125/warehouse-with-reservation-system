@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { Package, FileText, BarChart3, ShoppingCart, CheckCircle, AlertTriangle, RefreshCw, Clock, User, Trash2, X } from 'lucide-react';
 import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer,
@@ -7,9 +7,22 @@ import {
 import './App.css';
 
 
-const API_URL = 'http://localhost:8000/api';
+const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000/api';
 const COLORS = ['#2563eb', '#16a34a', '#eab308', '#dc2626', '#8b5cf6', '#06b6d4'];
-const RESERVATION_DURATION = 10;
+
+const formatMoney = (value) =>
+  Number(value || 0).toLocaleString('ru-RU', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+
+const getErrorMessage = (data, fallback) => {
+  if (!data) return fallback;
+  if (Array.isArray(data.detail)) {
+    return data.detail.map((item) => item.msg).join('; ');
+  }
+  return data.detail || fallback;
+};
 
 const CustomTopProductsTooltip = ({ active, payload }) => {
   if (active && payload && payload.length) {
@@ -18,7 +31,7 @@ const CustomTopProductsTooltip = ({ active, payload }) => {
       <div style={{ background: '#fff', padding: '10px 14px', border: '1px solid #e2e8f0', borderRadius: 8, boxShadow: '0 4px 12px rgba(0,0,0,0.1)' }}>
         <p style={{ fontWeight: 600, marginBottom: 4 }}>{data.label}</p>
         <p style={{ fontSize: 13, color: '#2563eb' }}>Продано / в заказах: <strong>{data.value} шт.</strong></p>
-        <p style={{ fontSize: 13, color: '#16a34a', marginTop: 2 }}>Итоговая выручка: <strong>{data.revenue.toLocaleString('ru-RU')} ₽</strong></p>
+        <p style={{ fontSize: 13, color: '#16a34a', marginTop: 2 }}>Итоговая выручка: <strong>{formatMoney(data.revenue)} ₽</strong></p>
       </div>
     );
   }
@@ -28,19 +41,24 @@ const CustomTopProductsTooltip = ({ active, payload }) => {
 export default function App() {
   const [activeTab, setActiveTab] = useState('warehouse');
 
-  // Пользователи и текущий выбранный покупатель
+  // Пользователи, справочники и текущий выбранный покупатель
   const [users, setUsers] = useState([]);
   const [selectedUserId, setSelectedUserId] = useState(1);
+  const [categories, setCategories] = useState([]);
+  const [zones, setZones] = useState([]);
 
   // Склад и фильтры
   const [products, setProducts] = useState([]);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [paidOrderId, setPaidOrderId] = useState(null);
+  const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [categoryId, setCategoryId] = useState('');
   const [zoneName, setZoneName] = useState('');
   const [inStock, setInStock] = useState('');
+  const productsRequestId = useRef(0);
+  const searchTimeoutRef = useRef(null);
 
   // Корзина покупателя: массив объектов { product_id, name, price, quantity, maxStock }
   const [cart, setCart] = useState([]);
@@ -64,17 +82,29 @@ export default function App() {
   const [chartPeriod, setChartPeriod] = useState('month'); // day, month, year
   const [chartStatuses, setChartStatuses] = useState([]);
 
-  // Загружаем список пользователей при старте
+  // Загружаем пользователей и справочники при старте
   useEffect(() => {
     fetch(`${API_URL}/users`)
-      .then((res) => res.ok ? res.json() : [])
+      .then((res) => (res.ok ? res.json() : []))
       .then((data) => {
         setUsers(data);
-        if (data.length > 0) setSelectedUserId(data.id);
-      });
+        if (data.length > 0) setSelectedUserId(data[0].id);
+      })
+      .catch((error) => console.error('Не удалось загрузить пользователей', error));
+
+    fetch(`${API_URL}/categories`)
+      .then((res) => (res.ok ? res.json() : []))
+      .then(setCategories)
+      .catch((error) => console.error('Не удалось загрузить категории', error));
+
+    fetch(`${API_URL}/zones`)
+      .then((res) => (res.ok ? res.json() : []))
+      .then(setZones)
+      .catch((error) => console.error('Не удалось загрузить зоны склада', error));
   }, []);
 
-  const fetchProducts = async () => {
+  const fetchProducts = useCallback(async () => {
+    const requestId = ++productsRequestId.current;
     const params = new URLSearchParams();
     if (search) params.append('search', search);
     if (categoryId) params.append('category_id', categoryId);
@@ -83,44 +113,73 @@ export default function App() {
     params.append('page', page);
     params.append('limit', 10);
 
-    const res = await fetch(`${API_URL}/products?${params.toString()}`);
-    if (res.ok) {
+    try {
+      const res = await fetch(`${API_URL}/products?${params.toString()}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
       const data = await res.json();
+      if (requestId !== productsRequestId.current) return;
+
       setProducts(data.items);
       setTotalPages(data.pages);
+    } catch (error) {
+      if (requestId === productsRequestId.current) {
+        console.error('Не удалось загрузить товары', error);
+        setNotification('Не удалось загрузить товары. Проверьте соединение с сервером.');
+        setBannerState('expired');
+      }
     }
+  }, [search, categoryId, zoneName, inStock, page]);
+
+  const fetchReports = useCallback(async () => {
+    try {
+      const [defRes, resvRes, zoneRes, histRes] = await Promise.all([
+        fetch(`${API_URL}/reports/deficit?threshold=${threshold || 0}`),
+        fetch(`${API_URL}/reports/reservations`),
+        fetch(`${API_URL}/reports/zones`),
+        fetch(`${API_URL}/orders/history`)
+      ]);
+      if (defRes.ok) setDeficitReport(await defRes.json());
+      if (resvRes.ok) setReservationsReport(await resvRes.json());
+      if (zoneRes.ok) setZonesReport(await zoneRes.json());
+      if (histRes.ok) setOrdersHistory(await histRes.json());
+    } catch (error) {
+      console.error('Не удалось загрузить отчеты', error);
+    }
+  }, [threshold]);
+
+  const fetchCharts = useCallback(async () => {
+    try {
+      const [catRes, topRes, statRes] = await Promise.all([
+        fetch(`${API_URL}/charts/categories`),
+        fetch(`${API_URL}/charts/top-products?period=${chartPeriod}`),
+        fetch(`${API_URL}/charts/order-statuses`)
+      ]);
+      if (catRes.ok) setChartCategories(await catRes.json());
+      if (topRes.ok) setChartTopProducts(await topRes.json());
+      if (statRes.ok) setChartStatuses(await statRes.json());
+    } catch (error) {
+      console.error('Не удалось загрузить графики', error);
+    }
+  }, [chartPeriod]);
+
+  const handleSearchChange = (value) => {
+    setSearchInput(value);
+    setPage(1);
+    if (searchTimeoutRef.current) clearTimeout(searchTimeoutRef.current);
+    searchTimeoutRef.current = setTimeout(() => setSearch(value.trim()), 300);
   };
 
-  const fetchReports = async () => {
-    const [defRes, resvRes, zoneRes, histRes] = await Promise.all([
-      fetch(`${API_URL}/reports/deficit?threshold=${threshold || 0}`),
-      fetch(`${API_URL}/reports/reservations`),
-      fetch(`${API_URL}/reports/zones`),
-      fetch(`${API_URL}/orders/history`)
-    ]);
-    if (defRes.ok) setDeficitReport(await defRes.json());
-    if (resvRes.ok) setReservationsReport(await resvRes.json());
-    if (zoneRes.ok) setZonesReport(await zoneRes.json());
-    if (histRes.ok) setOrdersHistory(await histRes.json());
-  };
-
-  const fetchCharts = async () => {
-    const [catRes, topRes, statRes] = await Promise.all([
-      fetch(`${API_URL}/charts/categories`),
-      fetch(`${API_URL}/charts/top-products?period=${chartPeriod}`),
-      fetch(`${API_URL}/charts/order-statuses`)
-    ]);
-    if (catRes.ok) setChartCategories(await catRes.json());
-    if (topRes.ok) setChartTopProducts(await topRes.json());
-    if (statRes.ok) setChartStatuses(await statRes.json());
-  };
+  useEffect(() => () => {
+    if (searchTimeoutRef.current) clearTimeout(searchTimeoutRef.current);
+  }, []);
 
 
   useEffect(() => {
     if (activeTab === 'warehouse') fetchProducts();
     if (activeTab === 'reports') fetchReports();
     if (activeTab === 'charts') fetchCharts();
-  }, [activeTab, search, categoryId, zoneName, inStock, threshold, page, chartPeriod]);
+  }, [activeTab, fetchProducts, fetchReports, fetchCharts]);
 
   // Мгновенная синхронизация остатков только при возврате на вкладку
   useEffect(() => {
@@ -133,45 +192,51 @@ export default function App() {
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
-  }, [activeTab, search, categoryId, zoneName, inStock, threshold, page]);
+  }, [activeTab, fetchProducts, fetchReports]);
 
   useEffect(() => {
-    if (!lastOrder || timeLeft <= 0) return;
-    const timer = setInterval(() => {
-      setTimeLeft((prev) => {
-        const next = prev - 1;
-        if (next <= 0) {
-          setBannerState('expired');
-          setNotification(`Время резерва по заказу #${lastOrder.id} истекло! Все товары возвращены на склад.`);
-          setLastOrder(null);
-          fetchProducts();
-          return 0;
-        }
-        if (next <= 4) setBannerState('urgent');
-        return next;
-      });
-    }, 1000);
+    if (!lastOrder) return;
+
+    const tick = () => {
+      const remaining = Math.max(0, Math.ceil((lastOrder.deadline - Date.now()) / 1000));
+      setTimeLeft(remaining);
+
+      if (remaining <= 0) {
+        setBannerState('expired');
+        setNotification(`Время резерва по заказу #${lastOrder.id} истекло! Все товары возвращены на склад.`);
+        setLastOrder(null);
+        setTimeout(fetchProducts, 2500);
+      } else if (remaining <= 4) {
+        setBannerState('urgent');
+      }
+    };
+
+    tick();
+    const timer = setInterval(tick, 500);
     return () => clearInterval(timer);
-  }, [lastOrder, timeLeft]);
+  }, [lastOrder, fetchProducts]);
 
   // Добавление товара в корзину
   const addToCart = (product) => {
     setCart((prevCart) => {
       const existing = prevCart.find((item) => item.product_id === product.id);
+      const maxStock = Number(product.total_stock);
+
       if (existing) {
-        if (existing.quantity >= product.total_stock) return prevCart;
+        const currentMax = Math.min(existing.maxStock, maxStock);
+        if (existing.quantity >= currentMax) return prevCart;
         return prevCart.map((item) =>
           item.product_id === product.id
-            ? { ...item, quantity: item.quantity + 1 }
+            ? { ...item, quantity: item.quantity + 1, maxStock: currentMax }
             : item
         );
       }
       return [...prevCart, {
         product_id: product.id,
         name: product.name,
-        price: product.price,
+        price: Number(product.price),
         quantity: 1,
-        maxStock: product.total_stock
+        maxStock
       }];
     });
   };
@@ -200,63 +265,81 @@ export default function App() {
       }))
     };
 
-    const res = await fetch(`${API_URL}/orders`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
+    try {
+      const res = await fetch(`${API_URL}/orders`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
 
-    const data = await res.json();
-    if (res.ok) {
+      const data = await res.json();
+      if (!res.ok) {
+        alert(getErrorMessage(data, 'Ошибка при резервировании заказа'));
+        return;
+      }
+
       const currentUser = users.find((u) => u.id === Number(selectedUserId))?.username || `ID ${selectedUserId}`;
-      setPaidOrderId(null); // <-- Сбрасываем старый чек при оформлении нового заказа
-      setLastOrder({ id: data.order_id });
-      setTimeLeft(RESERVATION_DURATION);
+      const seconds = Number(data.expires_in_seconds) || 10;
+      setPaidOrderId(null); // Сбрасываем старый чек при оформлении нового заказа
+      setLastOrder({ id: data.order_id, deadline: Date.now() + seconds * 1000 });
+      setTimeLeft(seconds);
       setBannerState('active');
       setNotification(`Создан заказ #${data.order_id} (${currentUser}) на ${cart.length} поз. Товары зарезервированы!`);
       setCart([]);
       fetchProducts();
-    } else {
-      alert(data.detail || 'Ошибка при резервировании заказа');
+    } catch (error) {
+      console.error('Ошибка оформления заказа', error);
+      alert('Не удалось связаться с сервером');
     }
   };
 
   const handlePayOrder = async () => {
     if (!lastOrder) return;
-    const res = await fetch(`${API_URL}/orders/${lastOrder.id}/pay`, { method: 'POST' });
-    const data = await res.json();
-    if (res.ok) {
-      setBannerState('paid');
-      setNotification(`Заказ #${lastOrder.id} успешно оплачен! Товар окончательно списан со склада.`);
-      setPaidOrderId(lastOrder.id); // <-- Запоминаем ID оплаченного заказа для чека
-      setLastOrder(null);
-      setTimeLeft(0);
-      fetchProducts();
-    } else {
-      setBannerState('expired');
-      setNotification(`Ошибка оплаты: ${data.detail}`);
-      setLastOrder(null);
-      setTimeLeft(0);
+    try {
+      const res = await fetch(`${API_URL}/orders/${lastOrder.id}/pay`, { method: 'POST' });
+      const data = await res.json();
+      if (res.ok) {
+        setBannerState('paid');
+        setNotification(`Заказ #${lastOrder.id} успешно оплачен! Товар окончательно списан со склада.`);
+        setPaidOrderId(lastOrder.id);
+        setLastOrder(null);
+        setTimeLeft(0);
+        fetchProducts();
+      } else {
+        setBannerState('expired');
+        setNotification(`Ошибка оплаты: ${getErrorMessage(data, 'неизвестная ошибка')}`);
+        setLastOrder(null);
+        setTimeLeft(0);
+        setTimeout(fetchProducts, 2500);
+      }
+    } catch (error) {
+      console.error('Ошибка оплаты', error);
+      setNotification('Не удалось связаться с сервером');
     }
   };
 
   const handleCancelOrder = async () => {
     if (!lastOrder) return;
-    const res = await fetch(`${API_URL}/orders/${lastOrder.id}/cancel`, { method: 'POST' });
-    const data = await res.json();
-    if (res.ok) {
-      setBannerState('expired');
-      setNotification(`Заказ #${lastOrder.id} отменён покупателем. Товары возвращены на склад.`);
-      setLastOrder(null);
-      setTimeLeft(0);
-      fetchProducts();
-    } else {
-      setNotification(`Ошибка отмены: ${data.detail}`);
+    try {
+      const res = await fetch(`${API_URL}/orders/${lastOrder.id}/cancel`, { method: 'POST' });
+      const data = await res.json();
+      if (res.ok) {
+        setBannerState('expired');
+        setNotification(`Заказ #${lastOrder.id} отменён покупателем. Товары возвращены на склад.`);
+        setLastOrder(null);
+        setTimeLeft(0);
+        fetchProducts();
+      } else {
+        setNotification(`Ошибка отмены: ${getErrorMessage(data, 'неизвестная ошибка')}`);
+      }
+    } catch (error) {
+      console.error('Ошибка отмены', error);
+      setNotification('Не удалось связаться с сервером');
     }
   };
 
 
-  const totalCartSum = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
+  const totalCartSum = cart.reduce((sum, item) => sum + Number(item.price) * item.quantity, 0);
 
   return (
     <div className="container">
@@ -351,7 +434,7 @@ export default function App() {
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
                 <h3>🛒 Корзина текущего заказа (Покупатель #{selectedUserId})</h3>
                 <button className="btn btn-primary" onClick={handleCheckout}>
-                  Зарезервировать весь заказ ({totalCartSum.toFixed(2)} ₽)
+                  Зарезервировать весь заказ ({formatMoney(totalCartSum)} ₽)
                 </button>
               </div>
               <table>
@@ -368,13 +451,13 @@ export default function App() {
                   {cart.map((item) => (
                     <tr key={item.product_id}>
                       <td><strong>{item.name}</strong></td>
-                      <td>{item.price} ₽</td>
+                      <td>{formatMoney(item.price)} ₽</td>
                       <td>
                         <button className="btn" style={{ padding: '2px 8px', border: '1px solid #cbd5e1' }} onClick={() => updateCartQty(item.product_id, -1)}>-</button>
                         <strong style={{ margin: '0 10px' }}>{item.quantity} шт.</strong>
                         <button className="btn" style={{ padding: '2px 8px', border: '1px solid #cbd5e1' }} onClick={() => updateCartQty(item.product_id, 1)}>+</button>
                       </td>
-                      <td>{(item.price * item.quantity).toFixed(2)} ₽</td>
+                      <td>{formatMoney(Number(item.price) * item.quantity)} ₽</td>
                       <td>
                         <button className="btn" style={{ color: '#dc2626' }} onClick={() => updateCartQty(item.product_id, -item.quantity)}>
                           <Trash2 size={16} />
@@ -392,24 +475,24 @@ export default function App() {
               <input
                 type="text"
                 placeholder="Поиск по названию, SKU или ID..."
-                value={search}
-                onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+                value={searchInput}
+                onChange={(e) => handleSearchChange(e.target.value)}
               />
               <select value={categoryId} onChange={(e) => { setCategoryId(e.target.value); setPage(1); }}>
                 <option value="">Все категории</option>
-                <option value="1">Напитки и соки</option>
-                <option value="2">Снеки и чипсы</option>
-                <option value="3">Молочная продукция</option>
-                <option value="4">Бакалея и крупы</option>
-                <option value="5">Кондитерские изделия</option>
-                <option value="6">Заморозка</option>
+                {categories.map((category) => (
+                  <option key={category.id} value={category.id}>
+                    {category.name}
+                  </option>
+                ))}
               </select>
               <select value={zoneName} onChange={(e) => { setZoneName(e.target.value); setPage(1); }}>
                 <option value="">Все зоны склада</option>
-                <option value="А">Зона А (Теплый склад)</option>
-                <option value="Б">Зона Б (Мелкоштучный)</option>
-                <option value="В">Зона В (Холодильник)</option>
-                <option value="Г">Зона Г (Морозильник)</option>
+                {zones.map((zone) => (
+                  <option key={zone.id} value={zone.zone_name}>
+                    Зона {zone.zone_name}{zone.description ? ` (${zone.description})` : ''}
+                  </option>
+                ))}
               </select>
               <select value={inStock} onChange={(e) => { setInStock(e.target.value); setPage(1); }}>
                 <option value="">Любой остаток</option>
@@ -425,7 +508,7 @@ export default function App() {
                   <th>Артикул (SKU)</th>
                   <th>Наименование товара</th>
                   <th>Цена</th>
-                  <th>Остаток на складе</th>
+                  <th>Доступно к продаже</th>
                   <th>Действие</th>
                 </tr>
               </thead>
@@ -471,7 +554,7 @@ export default function App() {
                         )}
                       </div>
                     </td>
-                    <td>{p.price} ₽</td>
+                    <td>{formatMoney(p.price)} ₽</td>
                     <td>
                       <span className={`badge ${p.total_stock >= 10 ? 'badge-green' : p.total_stock > 0 ? 'badge-yellow' : 'badge-red'}`}>
                         {p.total_stock} шт.
@@ -540,7 +623,7 @@ export default function App() {
             </div>
             <table style={{ marginTop: 14 }}>
               <thead>
-                <tr><th>ID</th><th>SKU</th><th>Товар</th><th>Текущий остаток</th></tr>
+                <tr><th>ID</th><th>SKU</th><th>Товар</th><th>Доступно к продаже</th></tr>
               </thead>
               <tbody>
                 {deficitReport.map((item) => (
@@ -561,7 +644,7 @@ export default function App() {
             </h3>
             <table style={{ marginTop: 14 }}>
               <thead>
-                <tr><th>Заказ</th><th>Покупатель</th><th>Товар</th><th>Забронировано</th><th>Сгорит в (UTC)</th></tr>
+                <tr><th>Заказ</th><th>Покупатель</th><th>Товар</th><th>Забронировано</th><th>Сгорит (локальное время)</th></tr>
               </thead>
               <tbody>
                 {reservationsReport.length === 0 ? (
@@ -608,7 +691,7 @@ export default function App() {
                   <th>№ Заказа</th>
                   <th>Покупатель</th>
                   <th>Кол-во товаров</th>
-                  <th>Время создания (UTC)</th>
+                  <th>Время создания</th>
                   <th>Статус</th>
                   <th>Чек</th>
                 </tr>
@@ -731,7 +814,7 @@ export default function App() {
                 <h2 style={{ fontSize: 20, marginTop: 2 }}>{selectedProduct.name}</h2>
               </div>
               <span style={{ fontSize: 20, fontWeight: 700, color: '#2563eb', whiteSpace: 'nowrap' }}>
-                {selectedProduct.price} ₽
+                {formatMoney(selectedProduct.price)} ₽
               </span>
             </div>
 
@@ -762,7 +845,7 @@ export default function App() {
 
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 20, paddingTop: 16, borderTop: '1px solid #e2e8f0' }}>
               <span className={`badge ${selectedProduct.total_stock >= 10 ? 'badge-green' : selectedProduct.total_stock > 0 ? 'badge-yellow' : 'badge-red'}`}>
-                В наличии: {selectedProduct.total_stock} шт.
+                Доступно: {selectedProduct.total_stock} шт.
               </span>
 
               <button

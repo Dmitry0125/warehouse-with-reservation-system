@@ -12,8 +12,10 @@
 ## 🛠 Технологический стек
 * **Database:** PostgreSQL 16 + pgAdmin 4
 * **Backend:** Python 3.11, FastAPI, asyncpg, Pydantic v2, ReportLab
-* **Frontend:** React 18, Vite, Recharts, Lucide Icons
+* **Frontend:** React 19, Vite, Recharts, Lucide Icons
 * **Testing & DevOps:** Pytest (`pytest-asyncio`, тесты на конкурентность), Docker, Docker Compose
+
+Время жизни резерва задается переменной `RESERVATION_SECONDS` (по умолчанию 10 секунд — удобно для демонстрации работы фонового воркера).
 
 ## ⚡ Быстрый запуск (Docker Compose)
 
@@ -25,13 +27,19 @@
    ```bash
    docker compose up --build -d
    ```
+   > Если база уже создавалась старой версией проекта, схему нужно пересоздать:
+   > `docker compose down -v && docker compose up --build -d`
+   > (init-скрипты в `sql/` выполняются только при пустом Docker-volume).
 3. Сервисы будут доступны по адресам:
    * **Frontend (React UI):** http://localhost:5173
    * **Backend API (Swagger Docs):** http://localhost:8000/docs
    * **pgAdmin 4 (Управление БД):** http://localhost:5050 (`admin@admin.com` / `admin`)
 
 ## 🧪 Запуск интеграционных тестов
-Тесты запускаются в изолированной тестовой базе `warehouse_test` (создается автоматически при инициализации контейнера):
+Установите dev-зависимости и запустите тесты:
 ```bash
+pip install -r requirements-dev.txt
 pytest -v
 ```
+
+Тесты используют изолированную БД `warehouse_test`. Если базы ещё нет, `conftest.py` создаст её автоматически, а схему и тестовые данные — перед каждым тестом.

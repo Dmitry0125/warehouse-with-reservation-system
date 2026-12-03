@@ -27,6 +27,7 @@ services:
     environment:
       DB_HOST: db
       DB_PORT: 5432
+      IMAGES_DIR: /app/images
     ports:
       - "8000:8000"
     volumes:

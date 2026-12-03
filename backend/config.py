@@ -1,6 +1,8 @@
 # чтение настроек из .env
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
 
 class Settings(BaseSettings):
     DB_HOST: str
@@ -8,12 +10,13 @@ class Settings(BaseSettings):
     DB_USER: str
     DB_PASS: str
     DB_NAME: str
-    RESERVATION_SECONDS: int = 10  # На этапе разработки — 10 секунд
+
+    # 10 секунд по умолчанию удобно для демонстрации работы воркера.
+    RESERVATION_SECONDS: int = Field(default=10, gt=0, le=86_400)
+
+    CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
 
     model_config = SettingsConfigDict(env_file=".env")
 
-    @property
-    def database_url(self) -> str:
-        return f"postgresql://{self.DB_USER}:{self.DB_PASS}@{self.DB_HOST}:{self.DB_PORT}/{self.DB_NAME}"
 
 settings = Settings()
